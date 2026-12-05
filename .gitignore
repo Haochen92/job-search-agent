@@ -1,0 +1,21 @@
+# secrets and local data (never committed; personal configuration lives outside this repository)
+.env
+.env.*
+!.env.example
+data/
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+*.egg-info/
+# editors / OS
+.DS_Store
+.idea/
+
+# private Claude context
+CLAUDE.local.md
+.claude/settings.local.json
