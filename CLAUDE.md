@@ -1,6 +1,6 @@
 # Job search agent (working name)
 
-Design stage. No code yet.
+Early build. See the README for set-up.
 
 ## What lives where
 

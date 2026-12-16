@@ -3,7 +3,19 @@
 A single-user assistant for a job search: interview practice grounded in the owner's own notes,
 write-ups and codebases, and job-search support (listings, company research, cover letters).
 
-Status: design stage. No code yet.
+Status: early build. The first part being built is project defence practice, in which a model
+interviews the user about a project they built.
+
+## Set-up
+
+The project uses [uv](https://docs.astral.sh/uv/) and Python 3.11.
+
+```bash
+uv sync                 # create .venv and install from uv.lock
+cp .env.example .env    # then fill in the key
+uv run pytest           # run the tests
+uv run ruff check .     # lint
+```
 
 ## Configuration and personal data
 
