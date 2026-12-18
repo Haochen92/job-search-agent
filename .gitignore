@@ -19,3 +19,6 @@ dist/
 # private Claude context
 CLAUDE.local.md
 .claude/settings.local.json
+
+# link to the private notes folder outside this repository (drafts are promoted to docs/ when decided)
+/private
