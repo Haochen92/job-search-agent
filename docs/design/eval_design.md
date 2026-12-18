@@ -1,26 +1,23 @@
 # Evaluation and tracing design
 
-*Written 2026-10-23, from a review of the evaluation work in an earlier project, Werewolf Agent Sim
-(`werewolf-agent-sim`, called "werewolf" below). Nothing here is built yet.*
+*Written 2026-10-23, last revised 2026-12-05. Nothing here is built yet.*
 
 ## The decision in one paragraph
 
-This project is built on Langfuse from day one: traces, prompts, datasets, experiments, scores and
-annotation queues. Werewolf kept its prompts in code and used Langfuse only for traces, because a
-werewolf trace does not carry what a reviewer needs to judge a call: the board, the roles, what
-each seat knew. A RAG or tool-use trace does carry it: the question, the retrieved chunks, the tool
-calls and the answer are all in the trace, which is what Langfuse's UI is built to show. Git stays
-the source of truth for prompts, test cases and human labels. Langfuse holds copies of them, plus
-the traces and scores.
+The project is built on Langfuse from day one: traces, prompts, datasets, experiments, scores and
+annotation queues. A RAG or tool-use trace carries everything a reviewer needs to judge a call: the
+question, the retrieved chunks, the tool calls and the answer. That is what Langfuse's UI is built
+to show. Git stays the source of truth for prompts, test cases and human labels. Langfuse holds
+copies of them, plus the traces and scores.
 
-## The four pain points from werewolf, and the answer here
+## The four problems the design answers
 
-| Pain point | What happened in werewolf | This project |
-|---|---|---|
-| Prompt iteration and versioning | Prompts are code, built from game state. A `prompt_bundle_hash` and the git SHA go in each trace (`Agents/run_fingerprint.py`), but no version history exists in Langfuse. The one Langfuse prompt (`SITUATION_SUMMARY_PROMPT` v1, May 2026) is out of date. | Prompts are written in Langfuse syntax (`{{var}}`) in git. A sync script publishes each changed prompt as a new Langfuse version, with the git SHA as its commit message. The app fetches by label and falls back to the git copy if Langfuse is down. Each generation is linked to its prompt version. |
-| Collecting test cases | Frozen cases built by scripts (the hallucination bench's case format), run from the command line, results in files. | Cases in git, synced to Langfuse datasets by case id (with source path, SHA and content hash). New cases are promoted from interesting production traces. |
-| Evaluating decisions | Mostly uncalibrated LLM judges and model readers; few human labels. | Code checks wherever a correct answer can be computed; a judge only for meaning, calibrated against human labels before any number is published. |
-| Golden labels | Labelled ad hoc, outside any tool. | Human labels first, in Langfuse annotation queues, exported back to git. Then a judge calibrated against them, run at scale, with a sample of its verdicts re-read. |
+| Problem | Approach |
+|---|---|
+| Prompt iteration and versioning | Prompts are written in Langfuse syntax (`{{var}}`) in git. A sync script publishes each changed prompt as a new Langfuse version, with the git SHA as its commit message. The app fetches by label and falls back to the git copy if Langfuse is down. Each generation is linked to its prompt version. |
+| Collecting test cases | Cases in git, synced to Langfuse datasets by case id (with source path, SHA and content hash). New cases are promoted from interesting production traces. |
+| Evaluating decisions | Code checks wherever a correct answer can be computed; a judge only for meaning, calibrated against human labels before any number is published. |
+| Golden labels | Human labels first, in Langfuse annotation queues, exported back to git. Then a judge calibrated against them, run at scale, with a sample of its verdicts re-read. |
 
 ## Where each thing lives
 
@@ -33,9 +30,9 @@ the traces and scores.
 | Traces | Langfuse | Langfuse |
 | Scores from runs | Langfuse (also saved with the run record) | Langfuse |
 
-**The index build record** (added 2026-11-16). The index is an input that changes without any
-change to code or prompts: a document is added, and the same question gets different search
-results. So each build writes one record, and each evaluation run stores only that build's id.
+**The index build record.** The index is an input that changes without any change to code or
+prompts: a document is added, and the same question gets different search results. So each build
+writes one record, and each evaluation run stores only that build's id.
 
 ```json
 {"build_id": "2026-12-03-a", "embedding_model": "…", "chunking": {"size": 800, "overlap": 100},
@@ -57,8 +54,8 @@ diff is reviewed, and only then does it go to production.
 
 ## Provenance: what each run and each trace carries
 
-*Added 2026-11-16. A proposal, to be settled when this is built. The method is five questions; this
-section gives the project's answers.*
+*A proposal, to be settled when this is built. The method is five questions; this section gives the
+project's answers.*
 
 **1. The questions the records must answer.** "Is version B better than version A on the fixed
 cases?" for an evaluation run, and "what produced this one bad answer?" for a trace.
@@ -77,9 +74,8 @@ cases?" for an evaluation run, and "what produced this one bad answer?" for a tr
 
 **4. Where each value is read from.** From the code that acts on it, at the start of the run: the
 model name from the function that builds the client, the prompt version from the fetched prompt
-object, the build id from the index that was opened. Werewolf's stamp worked out its backend
-field separately from the code that routed the call, and labelled every Claude game "vertex" for
-months.
+object, the build id from the index that was opened. A stamp worked out separately from the code
+that routes the call can disagree with what actually ran.
 
 **5. What reads the stamp.**
 
@@ -102,8 +98,6 @@ question 5 does.
 
 ## Secrets and settings
 
-*Added 2026-11-16, from a secrets review of werewolf.*
-
 - All configuration in one `pydantic-settings` class. Every secret is typed `SecretStr`, so it
   prints as `**********` whether the object is logged, dumped or shown in a traceback. The real
   value comes out only through `.get_secret_value()`, which marks each place a secret is handled.
@@ -119,8 +113,8 @@ question 5 does.
 
 ## Untrusted text in prompts
 
-*Added 2026-11-17, from a prompt-injection review of werewolf. This project has all the parts
-werewolf lacks: retrieved documents, tools, and an MCP client.*
+The project reads retrieved documents and scraped job postings, calls tools, and connects to MCP
+servers. All of these bring text someone else wrote into the prompt.
 
 **Decide before the first prompt is written:**
 
@@ -128,11 +122,9 @@ werewolf lacks: retrieved documents, tools, and an MCP client.*
   the user's text in a human message, a tool's result in a tool message. The provider marks those
   boundaries with special tokens that typed text cannot produce, so they cannot be forged. Never
   paste outside text into the system prompt string.
-- **One section per trust level.** Text from different sources is not mixed in one block. In
-  werewolf the game master's announcements sit in the same block as players' speech, with the
-  same `label: text` form, and a person could type a line break and forge an announcement. The
-  fix there was to stop a message spanning lines; in a new design the two would be separate
-  sections from the start.
+- **One section per trust level.** Text from different sources is not mixed in one block. If a job
+  posting and the app's own notes shared a block and the same `label: text` form, a posting could
+  contain a line break and forge a note.
 - **A text marker needs an escaping step.** Each retrieved chunk goes in
   `<document source="..." page="...">...</document>`. Before wrapping, code removes or escapes
   `<document` and `</document>` inside the chunk. A marker the content can imitate protects
@@ -155,7 +147,7 @@ werewolf lacks: retrieved documents, tools, and an MCP client.*
 **The reference frame:** the OWASP Top 10 for LLM Applications. The design is checked against it,
 and the result is described as "checked against", not "compliant with".
 
-## The harness shape (portable across projects)
+## The harness shape
 
 Checked on the installed SDK (langfuse 3.14.6), `Langfuse.run_experiment` takes:
 
@@ -165,8 +157,8 @@ Checked on the installed SDK (langfuse 3.14.6), `Langfuse.run_experiment` takes:
 - `data`: either Langfuse dataset items or local items. Not yet confirmed: the side-by-side run
   comparison view appears to need dataset items; local items give traces and scores only.
 
-Write every task and scorer in this shape. They then run under `run_experiment` or under a small
-loop of our own, so the backend can be chosen per project.
+Every task and scorer is written in this shape. They then run under `run_experiment` or under a
+small loop of our own, so the harness does not depend on one backend.
 
 A case freezes the state before the call, not the rendered prompt. For RAG: the question, the user
 profile, and a corpus snapshot id. Each prompt version renders its own prompt from the same state.
@@ -175,10 +167,7 @@ spread across a conversation need end-to-end runs.
 
 ## Choosing the instrument
 
-From werewolf's `evidence/evaluation/report.md` ("Choosing the instrument: two rules the record
-supports").
-
-**Code checks what has a ground truth it can compute.** For this project:
+**Code checks what has a ground truth it can compute.**
 
 - retrieval: hit@k and NDCG@k against labelled relevant chunks (unjudged chunks count as 0, so
   report the pooling depth);
@@ -187,23 +176,18 @@ supports").
 - citations: each one points at a chunk that was actually retrieved;
 - forbidden content: terms that must never appear.
 
-**Expect extrinsic errors, not intrinsic ones.** The werewolf game is a closed world: the engine
-records every event, so an invented statement contradicts the record and code can find the candidates
-(see werewolf's `evidence/evaluation/factual_errors/report.md`, "What counts as a factual error"). A
-document Q&A app is the opposite: the retrieved passages cover a small slice of what an answer might
-say, so the main risk is an answer adding a plausible fact the documents never state. That cannot be
-caught by contradiction; check groundedness instead (is each claim supported by a retrieved passage),
-which needs a reader.
+**Expect unsupported claims, not contradictions.** The retrieved passages cover a small slice of
+what an answer might say, so the main risk is an answer adding a plausible fact the documents never
+state. That cannot be caught by looking for a contradiction with the source. The check is
+groundedness: is each claim supported by a retrieved passage. That needs a reader.
 
 **Meaning needs a reader:** whether the answer is supported by the retrieved text, whether it
-answers the question, and how well it is tailored to the user. In werewolf, keyword counts of
-meaning disagreed with readers (32 vs 4 of 124 messages), and a regex tagger agreed with readers
-63% of the time.
+answers the question, and how well it is tailored to the user. Keyword counts and regex taggers are
+not a substitute (see Background).
 
 **When a model screens for a human, set it to catch too much.** Code narrows the scope, a cheap
 model flags at high recall, a strong model or a human confirms, and a sample of the rejections is
-read to find misses. In the werewolf census, 2–3 of 15 rejections were real errors, so the counts
-were floors.
+read to find misses. Until that sample is read, the counts are floors.
 
 **A value that cannot be computed reads as missing, never as zero.**
 
@@ -211,27 +195,15 @@ were floors.
 human-labelled sample first: 50–100 cases, stratified flagged and unflagged, with agreement
 (true and false alarm rates, kappa) reported with intervals.
 
-## API or MCP
+## API or MCP for Langfuse
 
 - **API scripts** for anything repeated or anything that writes the record: syncing cases,
   publishing prompts, exporting labels, running experiments.
 - **MCP** for exploring and one-off changes while a human watches. Not yet confirmed: Langfuse keys
   appear to be per project with no read-only scope, so an MCP session holds write access.
-- The self-hosted Langfuse server used during the review exposes only prompt tools over MCP.
+- The self-hosted Langfuse server checked for this note exposes only prompt tools over MCP.
   Datasets, scores and annotation queues over MCP need the May 2026 release. The REST API and SDK
   already cover them.
-
-## Job-listing sources
-
-An initial position; the choice of sources is still open.
-
-Indeed has no open job-search API, and scraping it breaks its terms. Sanctioned sources:
-
-- Greenhouse, Lever and Ashby public job-board APIs (no key; e.g.
-  `boards-api.greenhouse.io/v1/boards/<company>/jobs`);
-- the Adzuna API (free developer key);
-- government job boards with official APIs;
-- company career pages only after checking robots.txt and terms, with rate limits and caching.
 
 ## Glue to write
 
@@ -252,3 +224,20 @@ Indeed has no open job-search API, and scraping it breaks its terms. Sanctioned 
   the owner's yes and a database backup first.
 - Self-host or Langfuse Cloud. Self-hosting keeps uploaded documents off a third party; check what
   the traces would contain either way.
+
+## Background: where these rules came from
+
+Several rules above come from a review of the evaluation work in an earlier project, a multi-agent
+social-deduction game simulation (`werewolf-agent-sim`). The findings that shaped this design:
+
+- That project kept prompts in code and used Langfuse only for traces, so no prompt version history
+  existed there. Hence prompts synced from git to Langfuse here.
+- Its run stamp worked out the backend field separately from the code that routed the call, and
+  mislabelled the backend of a whole set of runs for months. Hence question 4 in the provenance
+  section.
+- Keyword counts of meaning disagreed with human readers (32 against 4 of 124 messages), and a
+  regex tagger agreed with readers 63% of the time. Hence "meaning needs a reader".
+- When a model screened cases for a human, 2 to 3 of 15 sampled rejections were real errors. Hence
+  the high-recall screen and the re-read sample of rejections.
+- Most of its judges were uncalibrated, with few human labels. Hence human labels first and
+  calibration before any published number.
